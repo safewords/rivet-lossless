@@ -17,6 +17,7 @@ pub enum Error {
 
 impl Error {
     /// The message, without the variant's prefix.
+    #[must_use]
     pub fn message(&self) -> &str {
         match self {
             Error::Invalid(m) | Error::Unsupported(m) => m,

@@ -26,6 +26,12 @@ fn err(msg: impl Into<String>) -> Error {
 }
 
 /// Decode one frame to per-channel samples in ALAC channel order.
+///
+/// # Errors
+///
+/// [`Error::Invalid`] when the packet ends early or breaks the format or the
+/// cookie's terms, and [`Error::Unsupported`] for an element this decoder does
+/// not take.
 pub fn decode_frame(config: &Config, packet: &[u8]) -> Result<Vec<Vec<i64>>, Error> {
     let channels = usize::from(config.num_channels);
     let depth = u32::from(config.bit_depth);
@@ -66,7 +72,7 @@ pub fn decode_frame(config: &Config, packet: &[u8]) -> Result<Vec<Vec<i64>>, Err
                 let chans = if escape {
                     let mut chans = vec![Vec::with_capacity(n); nch];
                     for _ in 0..n {
-                        for ch in chans.iter_mut() {
+                        for ch in &mut chans {
                             ch.push(br.read_signed(depth)?);
                         }
                     }
@@ -117,6 +123,13 @@ fn decode_compressed(
     n: usize,
     shift_bytes: u32,
 ) -> Result<Vec<Vec<i64>>, Error> {
+    struct Pred {
+        mode: u32,
+        den_shift: u32,
+        pb_factor: u32,
+        coefs: Vec<i16>,
+    }
+
     let depth = u32::from(config.bit_depth);
     let shift = shift_bytes * 8;
     if shift >= depth {
@@ -127,12 +140,6 @@ fn decode_compressed(
     let chan_bits = depth - shift + (nch as u32 - 1);
     let mix_bits = br.read_u32(8)?;
     let mix_res = br.read_signed(8)?;
-    struct Pred {
-        mode: u32,
-        den_shift: u32,
-        pb_factor: u32,
-        coefs: Vec<i16>,
-    }
     let mut preds = Vec::with_capacity(nch);
     for _ in 0..nch {
         let mode = br.read_u32(4)?;
@@ -152,11 +159,11 @@ fn decode_compressed(
     // The low bytes, raw and interleaved, come before the residuals.
     let mut low: Vec<Vec<i64>> = vec![Vec::new(); nch];
     if shift > 0 {
-        for ch in low.iter_mut() {
+        for ch in &mut low {
             ch.reserve(n);
         }
         for _ in 0..n {
-            for ch in low.iter_mut() {
+            for ch in &mut low {
                 ch.push(br.read(shift)? as i64);
             }
         }
@@ -193,7 +200,7 @@ fn decode_compressed(
             }
         }
     }
-    for ch in chans.iter_mut() {
+    for ch in &mut chans {
         for s in ch.iter_mut() {
             *s = sign_extend(*s, depth);
         }
@@ -211,6 +218,10 @@ pub struct Decoder {
 impl Decoder {
     /// `extra_data` is the magic cookie, in any of the wrappings
     /// [`Config::parse`] takes; it is required.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] without a cookie, and those of [`Config::parse`].
     pub fn new(extra_data: Option<&[u8]>) -> Result<Self, Error> {
         let extra = extra_data
             .filter(|e| !e.is_empty())
@@ -222,17 +233,23 @@ impl Decoder {
     }
 
     /// The magic cookie: bit depth, channel count, rate, frame length.
+    #[must_use]
     pub fn config(&self) -> &Config {
         &self.config
     }
 
     /// Samples per channel decoded so far.
+    #[must_use]
     pub fn samples_decoded(&self) -> u64 {
         self.samples_decoded
     }
 
     /// Decode one packet to interleaved integer samples in native channel
     /// order ([`layout`](super::layout)), at the cookie's bit depth.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`decode_frame`].
     pub fn decode_int(&mut self, packet: &[u8]) -> Result<Vec<i32>, Error> {
         let chans = decode_frame(&self.config, packet)?;
         let n = chans.first().map_or(0, Vec::len);

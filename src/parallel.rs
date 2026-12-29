@@ -53,6 +53,6 @@ mod tests {
                 "{threads} threads"
             );
         }
-        assert!(super::map(0, 4, |i| i).is_empty());
+        assert_eq!(super::map(0, 4, |i| i), [] as [usize; 0]);
     }
 }

@@ -55,6 +55,11 @@ pub struct Encoder {
 impl Encoder {
     /// An encoder of `channels` (1–8) channels at `bit_depth` (16, 20, 24 or
     /// 32) bits; anything else is refused with `Error::Unsupported`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Unsupported`] for any other channel count or bit depth, and for
+    /// a sample rate of 0.
     pub fn new(sample_rate: u32, channels: u8, bit_depth: u8) -> Result<Self, Error> {
         if !(1..=8).contains(&channels) {
             return Err(Error::Unsupported(format!(
@@ -80,12 +85,14 @@ impl Encoder {
 
     /// The cookie as configured: rate, channels, depth, frame length, and the
     /// largest frame so far (the average bit rate is [`cookie`](Self::cookie)'s).
+    #[must_use]
     pub fn config(&self) -> &Config {
         &self.config
     }
 
     /// The magic cookie, with the largest frame and the average bit rate
     /// filled in from what has been encoded.
+    #[must_use]
     pub fn cookie(&self) -> Config {
         let mut c = self.config.clone();
         if self.samples > 0 {

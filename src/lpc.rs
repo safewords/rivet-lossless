@@ -182,7 +182,7 @@ mod tests {
         let mut x = vec![0i64; 4096];
         let mut seed = 1u32;
         let (mut a, mut b) = (0.0f64, 0.0f64);
-        for s in x.iter_mut() {
+        for s in &mut x {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let noise = (f64::from(seed >> 8) / f64::from(1u32 << 24) - 0.5) * 200.0;
             let v = 1.6 * a - 0.8 * b + noise;

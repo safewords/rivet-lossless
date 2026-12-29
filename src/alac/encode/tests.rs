@@ -80,7 +80,7 @@ fn it_compresses_and_escapes_noise() {
     let noise: Vec<i32> = (0..4096 * 2)
         .map(|_| {
             rng = rng.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-            (rng >> 16) as i16 as i32
+            i32::from((rng >> 16) as i16)
         })
         .collect();
     let size = round_trip(&noise, 2, 16);

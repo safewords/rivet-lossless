@@ -77,6 +77,7 @@ impl Config {
     pub const LEN: usize = 24;
 
     /// A cookie for the given stream, with the default coding parameters.
+    #[must_use]
     pub fn new(sample_rate: u32, channels: u8, bit_depth: u8) -> Self {
         Self {
             frame_length: DEFAULT_FRAME_LENGTH,
@@ -96,9 +97,15 @@ impl Config {
     /// Parse the cookie out of whatever a container hands over: the bare 24
     /// bytes, the same followed by the optional 24-byte channel layout
     /// info (a `chan` atom, as Apple's encoder writes for more than two
-    /// channels and CAF's `kuki` chunk carries), the 28-byte `alac` FullBox
+    /// channels and CAF's `kuki` chunk carries), the 28-byte `alac` `FullBox`
     /// body (version and flags first), a whole `alac` atom (size + `alac` +
-    /// version/flags + config), or a QuickTime `wave` atom holding one.
+    /// version/flags + config), or a `QuickTime` `wave` atom holding one.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] when `extra` is none of these or holds a frame length
+    /// or Rice limit out of range, and [`Error::Unsupported`] for a cookie
+    /// version, bit depth or channel count this crate does not take.
     pub fn parse(extra: &[u8]) -> Result<Self, Error> {
         let config = if extra.len() == Self::LEN {
             extra
@@ -120,7 +127,8 @@ impl Config {
                 extra.len()
             )));
         };
-        let be32 = |i: usize| u32::from_be_bytes(config[i..i + 4].try_into().expect("4 bytes"));
+        let be32 =
+            |i: usize| u32::from_be_bytes([config[i], config[i + 1], config[i + 2], config[i + 3]]);
         let c = Self {
             frame_length: be32(0),
             compatible_version: config[4],
@@ -164,6 +172,7 @@ impl Config {
         Ok(c)
     }
 
+    #[must_use]
     pub fn to_bytes(&self) -> [u8; Self::LEN] {
         let mut b = [0u8; Self::LEN];
         b[0..4].copy_from_slice(&self.frame_length.to_be_bytes());
@@ -185,6 +194,7 @@ impl Config {
 /// (tag, channels in it). The channel layouts ALAC defines for each count
 /// are: mono; L R; C L R; C L R Cs; C L R Ls Rs; C L R Ls Rs LFE;
 /// C L R Ls Rs Cs LFE; C Lc Rc L R Ls Rs LFE.
+#[must_use]
 pub fn element_layout(channels: u8) -> &'static [(u32, usize)] {
     const S: (u32, usize) = (ID_SCE, 1);
     const C: (u32, usize) = (ID_CPE, 2);
@@ -206,6 +216,7 @@ pub fn element_layout(channels: u8) -> &'static [(u32, usize)] {
 /// BL BR; 5.1 FL FR FC LFE BL BR; 6.1 FL FR FC LFE BC SL SR; and for eight
 /// channels 7.1(wide) FL FR FC LFE BL BR FLC FRC, ALAC's Lc and Rc being
 /// front left- and right-of-centre.
+#[must_use]
 pub fn native_from_alac(channels: u8) -> &'static [usize] {
     match channels {
         1 => &[0],
@@ -243,7 +254,7 @@ impl RiceParams {
 
 /// `k` for a sample: log2 of the running mean, limited to `kb`.
 fn sample_k(history: u32, kb: u32) -> u32 {
-    (31 - ((history >> QB_SHIFT) + 3).leading_zeros()).min(kb)
+    ((history >> QB_SHIFT) + 3).ilog2().min(kb)
 }
 
 /// `k` for a zero-run length.
@@ -307,7 +318,7 @@ pub(crate) fn decode_residuals(
         let v = coded.wrapping_add(sign_modifier);
         // Even values are the non-negative residuals, odd ones the negative.
         out[i] = if v & 1 == 1 {
-            -(((v >> 1) + 1) as i64) as i32
+            -i64::from((v >> 1) + 1) as i32
         } else {
             (v >> 1) as i32
         };
@@ -608,12 +619,13 @@ pub fn unpredict(data: &mut [i64], coefs: &[i16], order: usize, den_shift: u32, 
             data[i] = sign_extend(pred + err, bits);
             lms.adapt(data, i, err);
         }
-    })
+    });
 }
 
 /// Run the predictor forward over `samples` (of `bits` bits): the
 /// residuals [`unpredict`] turns back into them, or `None` when the
 /// arithmetic would leave the range a 32-bit decoder computes in.
+#[must_use]
 pub fn predict(samples: &[i64], coefs: &[i16], den_shift: u32, bits: u32) -> Option<Vec<i32>> {
     let n = samples.len();
     let order = coefs.len();
@@ -641,7 +653,7 @@ pub fn predict(samples: &[i64], coefs: &[i16], den_shift: u32, bits: u32) -> Opt
                     return None;
                 }
             }
-        })
+        });
     }
     Some(res)
 }
@@ -688,7 +700,7 @@ mod tests {
         r.extend([1, -1, 2, -2, 3, 0, 0, 0, 0, 5]);
         r.extend((0..500).map(|i| ((i * 7919) % 2001) - 1000));
         r.extend([32767, -32768, 0, 0, 1]);
-        r.extend([0; 70_000]);
+        r.resize(r.len() + 70_000, 0);
         r.push(-3);
         let p = params();
         let mut bw = BitWriter::default();
@@ -704,7 +716,7 @@ mod tests {
     #[test]
     fn the_fixed_order_predictors_match_the_general_one() {
         let x: Vec<i64> = (0..3000)
-            .map(|i| ((i as f64 * 0.031).sin() * 9_000.0) as i64 + (i * 7919 % 61) as i64)
+            .map(|i| ((f64::from(i) * 0.031).sin() * 9_000.0) as i64 + i64::from(i * 7919 % 61))
             .collect();
         let mut seed = 3u32;
         for order in [4usize, 8, 16] {
@@ -756,7 +768,7 @@ mod tests {
     #[test]
     fn the_predictor_inverts() {
         let x: Vec<i64> = (0..4096)
-            .map(|i| ((i as f64 * 0.05).sin() * 20_000.0) as i64 + (i % 7) as i64)
+            .map(|i| ((f64::from(i) * 0.05).sin() * 20_000.0) as i64 + i64::from(i % 7))
             .collect();
         for (coefs, shift) in [
             (vec![], 9),

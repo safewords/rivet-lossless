@@ -19,7 +19,7 @@
 //!
 //! Containers are the caller's: the decoders take the codec configuration
 //! in the forms MP4 (`dfLa`, `alac`) and Matroska (`A_FLAC`, `A_ALAC`
-//! CodecPrivate) carry it, and the encoders hand back frames and the
+//! `CodecPrivate`) carry it, and the encoders hand back frames and the
 //! configuration to put in one.
 
 pub mod alac;

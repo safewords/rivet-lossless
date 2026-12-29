@@ -34,6 +34,12 @@ pub struct StreamInfo {
 impl StreamInfo {
     pub const LEN: usize = 34;
 
+    /// Parse the body of a STREAMINFO block (§8.2).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] when `b` is shorter than [`Self::LEN`], the sample
+    /// rate is 0 or the bit depth is below 4.
     pub fn parse(b: &[u8]) -> Result<Self, Error> {
         if b.len() < Self::LEN {
             return Err(Error::Invalid(format!(
@@ -45,6 +51,8 @@ impl StreamInfo {
         let be =
             |r: std::ops::Range<usize>| b[r].iter().fold(0u64, |v, &x| (v << 8) | u64::from(x));
         let packed = be(10..18);
+        let mut md5 = [0u8; 16];
+        md5.copy_from_slice(&b[18..34]);
         let info = Self {
             min_block_size: be(0..2) as u16,
             max_block_size: be(2..4) as u16,
@@ -54,7 +62,7 @@ impl StreamInfo {
             channels: ((packed >> 41) & 0x7) as u8 + 1,
             bits_per_sample: ((packed >> 36) & 0x1F) as u8 + 1,
             total_samples: packed & 0xF_FFFF_FFFF,
-            md5: b[18..34].try_into().expect("16 bytes"),
+            md5,
         };
         if info.sample_rate == 0 {
             return Err(Error::Invalid("flac: STREAMINFO sample rate is 0".into()));
@@ -68,6 +76,7 @@ impl StreamInfo {
         Ok(info)
     }
 
+    #[must_use]
     pub fn to_bytes(&self) -> [u8; Self::LEN] {
         let mut b = [0u8; Self::LEN];
         b[0..2].copy_from_slice(&self.min_block_size.to_be_bytes());
@@ -85,6 +94,7 @@ impl StreamInfo {
 }
 
 /// One metadata block's 4-byte header (§8.1): last-block flag, type, length.
+#[must_use]
 pub fn block_header(last: bool, kind: u8, len: usize) -> [u8; 4] {
     let len = len as u32;
     [
@@ -98,6 +108,15 @@ pub fn block_header(last: bool, kind: u8, len: usize) -> [u8; 4] {
 /// Walk a run of metadata blocks (as they follow the `fLaC` marker, or fill
 /// an MP4 `dfLa` box) and return STREAMINFO, which must come first, plus the
 /// byte length the blocks took (up to and including the last-flagged one).
+///
+/// # Errors
+///
+/// [`Error::Invalid`] when the first block is not a valid STREAMINFO or the
+/// data ends before the block flagged last does.
+#[allow(
+    clippy::missing_panics_doc,
+    reason = "the loop cannot end before the first block has set `info`"
+)]
 pub fn parse_metadata_blocks(b: &[u8]) -> Result<(StreamInfo, usize), Error> {
     let mut at = 0usize;
     let mut info = None;
@@ -132,9 +151,14 @@ pub fn parse_metadata_blocks(b: &[u8]) -> Result<(StreamInfo, usize), Error> {
 }
 
 /// STREAMINFO from whatever form a container hands over: the native stream
-/// head (`fLaC` + blocks, as Matroska's `A_FLAC` CodecPrivate holds it), the
+/// head (`fLaC` + blocks, as Matroska's `A_FLAC` `CodecPrivate` holds it), the
 /// bare blocks (an MP4 `dfLa` body after its version and flags), the `dfLa`
 /// body with them, or a bare 34-byte STREAMINFO.
+///
+/// # Errors
+///
+/// [`Error::Invalid`] when `extra` is none of these forms, and those of
+/// [`parse_metadata_blocks`] and [`StreamInfo::parse`].
 pub fn stream_info_from_extra(extra: &[u8]) -> Result<StreamInfo, Error> {
     if let Some(rest) = extra.strip_prefix(b"fLaC") {
         return Ok(parse_metadata_blocks(rest)?.0);
@@ -144,6 +168,10 @@ pub fn stream_info_from_extra(extra: &[u8]) -> Result<StreamInfo, Error> {
     }
     // A block header opens with type 0 (possibly flagged last) and a 34-byte
     // length; a `dfLa` FullBox body opens with version 0 and zero flags.
+    #[allow(
+        clippy::verbose_bit_mask,
+        reason = "0x7F is the 7-bit block type beside the last-block flag"
+    )]
     let looks_like_blocks = |b: &[u8]| b.len() >= 4 && b[0] & 0x7F == 0 && b[1..4] == [0, 0, 34];
     if looks_like_blocks(extra) {
         return Ok(parse_metadata_blocks(extra)?.0);
@@ -214,6 +242,7 @@ const CRC16_TABLES: [[u16; 256]; 16] = {
 
 /// CRC-16 of a whole frame (§9.3): polynomial x^16 + x^15 + x^2 + 1, zero
 /// initial value, no reflection.
+#[must_use]
 pub fn crc16(data: &[u8]) -> u16 {
     let t = &CRC16_TABLES;
     let mut c = 0u16;

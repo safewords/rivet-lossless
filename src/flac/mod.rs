@@ -28,8 +28,9 @@ use crate::Speaker;
 
 /// The speakers of a FLAC stream of `channels` channels (§9.1.3), in slot
 /// order; `None` past eight. Samples go in and come out in this order.
+#[must_use]
 pub fn layout(channels: u8) -> Option<&'static [Speaker]> {
-    use Speaker::*;
+    use Speaker::{BC, BL, BR, FC, FL, FR, LFE, SL, SR};
     Some(match channels {
         1 => &[FC],
         2 => &[FL, FR],

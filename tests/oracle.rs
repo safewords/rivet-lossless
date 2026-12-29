@@ -4,7 +4,7 @@
 //!   (Xiph.Org). Decode: synthetic PCM → `flac` → this crate's decoder,
 //!   which must give back the PCM exactly. Encode: synthetic PCM → this
 //!   crate's encoder → `flac -t` (its MD5 check) and `flac -d`, which must
-//!   give back the PCM exactly. `mkvmerge` (MKVToolNix) wraps `flac`'s
+//!   give back the PCM exactly. `mkvmerge` (`MKVToolNix`) wraps `flac`'s
 //!   streams in Matroska, so the decoder also takes its configuration in
 //!   the form another muxer writes it.
 //! - ALAC: Apple's reference encoder and decoder, the `alacconvert` utility
@@ -41,11 +41,10 @@ fn tool(name: &str) -> Option<PathBuf> {
             .output()
             .is_ok_and(|o| o.status.success()),
     };
-    if !found && std::env::var_os("RIVET_REQUIRE_LOSSLESS_ORACLES").is_some() {
-        panic!(
-            "RIVET_REQUIRE_LOSSLESS_ORACLES is set, and `{name}` does not run (set {var} or put it on PATH)"
-        );
-    }
+    assert!(
+        found || std::env::var_os("RIVET_REQUIRE_LOSSLESS_ORACLES").is_none(),
+        "RIVET_REQUIRE_LOSSLESS_ORACLES is set, and `{name}` does not run (set {var} or put it on PATH)"
+    );
     found.then_some(path)
 }
 
@@ -219,11 +218,11 @@ fn flac_cli_streams_decode_bit_exact() {
     }
 }
 
-/// `flac`'s streams in Matroska as `mkvmerge` writes them (CodecPrivate
+/// `flac`'s streams in Matroska as `mkvmerge` writes them (`CodecPrivate`
 /// `fLaC` + the metadata blocks, one frame per block), and in MP4 with the
 /// metadata blocks in a `dfLa` box. The MP4 wrapping is this file's own
-/// writer — the packaged MP4 muxer that writes `dfLa`, GPAC's MP4Box, links
-/// FFmpeg's libraries — so it checks only that the decoder takes the `dfLa`
+/// writer — the packaged MP4 muxer that writes `dfLa`, GPAC's `MP4Box`, links
+/// `FFmpeg`'s libraries — so it checks only that the decoder takes the `dfLa`
 /// form of the configuration.
 #[test]
 fn flac_in_matroska_and_mp4_decodes_bit_exact() {
@@ -807,7 +806,7 @@ struct Track {
     codec: &'static str,
     /// The codec configuration as the container holds it: the native
     /// stream's head (`fLaC` + metadata blocks), a `dfLa` or `alac` box's
-    /// body, or Matroska CodecPrivate.
+    /// body, or Matroska `CodecPrivate`.
     config: Vec<u8>,
     packets: Vec<Vec<u8>>,
 }
@@ -957,6 +956,10 @@ fn read_mp4(data: &[u8]) -> Track {
     }
 }
 
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "called with byte string literals, which are references"
+)]
 fn mp4_box(kind: &[u8; 4], parts: &[&[u8]]) -> Vec<u8> {
     let len = 8 + parts.iter().map(|p| p.len()).sum::<usize>();
     let mut b = (len as u32).to_be_bytes().to_vec();
@@ -1116,8 +1119,8 @@ fn ebml_vint(data: &[u8], at: usize) -> (Option<u64>, usize) {
     (if unknown { None } else { Some(v) }, len)
 }
 
-/// A Matroska file's one audio track: CodecID, CodecPrivate, and the frames
-/// of its SimpleBlocks and Blocks (unlaced: `mkvmerge --disable-lacing`).
+/// A Matroska file's one audio track: `CodecID`, `CodecPrivate`, and the frames
+/// of its `SimpleBlocks` and Blocks (unlaced: `mkvmerge --disable-lacing`).
 fn read_matroska(data: &[u8]) -> Track {
     const MASTERS: [u32; 5] = [0x1853_8067, 0x1654_AE6B, 0xAE, 0x1F43_B675, 0xA0];
     let (mut codec, mut config, mut packets) = (None, Vec::new(), Vec::new());
@@ -1138,7 +1141,7 @@ fn read_matroska(data: &[u8]) -> Track {
                     b"A_FLAC" => "flac",
                     b"A_ALAC" => "alac",
                     other => panic!("CodecID {}", String::from_utf8_lossy(other)),
-                })
+                });
             }
             0x63A2 => config = body.to_vec(),
             0xA3 | 0xA1 => {
@@ -1171,6 +1174,10 @@ const CAF_ALAC: u32 = u32::from_be_bytes(*b"alac");
 /// `kCAFLinearPCMFormatFlagIsLittleEndian`.
 const CAF_LITTLE_ENDIAN: u32 = 2;
 
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "called with byte string literals, which are references"
+)]
 fn caf_chunk(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
     let mut out = kind.to_vec();
     out.extend_from_slice(&(body.len() as i64).to_be_bytes());

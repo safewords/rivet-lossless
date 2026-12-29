@@ -11,12 +11,14 @@
 //! way through f32.
 
 /// An integer sample of `bits` bits (1–32) as f32 in `[-1.0, 1.0)`.
+#[must_use]
 pub fn int_to_f32(s: i32, bits: u32) -> f32 {
     (f64::from(s) / (1u64 << (bits - 1)) as f64) as f32
 }
 
 /// An f32 sample as a `bits`-bit integer: scaled, rounded to the
 /// nearest, and clipped to the range. Exact inverse of [`int_to_f32`].
+#[must_use]
 pub fn f32_to_int(x: f32, bits: u32) -> i32 {
     let scale = (1u64 << (bits - 1)) as f64;
     let max = scale - 1.0;
@@ -24,6 +26,7 @@ pub fn f32_to_int(x: f32, bits: u32) -> i32 {
 }
 
 /// Integer samples of `bits` bits as f32, by [`int_to_f32`].
+#[must_use]
 pub fn ints_to_f32(samples: &[i32], bits: u32) -> Vec<f32> {
     samples.iter().map(|&s| int_to_f32(s, bits)).collect()
 }

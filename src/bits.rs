@@ -50,14 +50,13 @@ impl<'a> BitReader<'a> {
     fn peek64(&self) -> u64 {
         let byte = self.pos >> 3;
         let off = (self.pos & 7) as u32;
-        let word = match self.data.get(byte..byte + 8) {
-            Some(b) => u64::from_be_bytes(b.try_into().expect("8 bytes")),
-            None => {
-                let mut b = [0u8; 8];
-                let tail = self.data.get(byte..).unwrap_or(&[]);
-                b[..tail.len()].copy_from_slice(tail);
-                u64::from_be_bytes(b)
-            }
+        let word = if let Some(b) = self.data.get(byte..byte + 8) {
+            u64::from_be_bytes(b.try_into().expect("8 bytes"))
+        } else {
+            let mut b = [0u8; 8];
+            let tail = self.data.get(byte..).unwrap_or(&[]);
+            b[..tail.len()].copy_from_slice(tail);
+            u64::from_be_bytes(b)
         };
         word << off
     }

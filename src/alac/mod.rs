@@ -30,8 +30,9 @@ use crate::Speaker;
 /// layouts in native order: mono, stereo, 3.0, 4.0 (FL FR FC BC — not
 /// quad), 5.0, 5.1, 6.1, and for eight channels 7.1(wide), whose front
 /// left- and right-of-centre pair is ALAC's `Lc` / `Rc`.
+#[must_use]
 pub fn layout(channels: u8) -> Option<&'static [Speaker]> {
-    use Speaker::*;
+    use Speaker::{BC, BL, BR, FC, FL, FLC, FR, FRC, LFE, SL, SR};
     Some(match channels {
         1 => &[FC],
         2 => &[FL, FR],

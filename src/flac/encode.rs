@@ -96,6 +96,10 @@ pub struct Encoder {
 impl Encoder {
     /// An encoder for `config`; refused (`Error::Unsupported`) outside 1–8
     /// channels, 4–32 bits or a sample rate of 1 Hz to 2^20 - 1 Hz.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Unsupported`] for a configuration outside those limits.
     pub fn new(config: EncoderConfig) -> Result<Self, Error> {
         if !(1..=8).contains(&config.channels) {
             return Err(Error::Unsupported(format!(
@@ -136,6 +140,7 @@ impl Encoder {
     }
 
     /// What the encoder was built for.
+    #[must_use]
     pub fn config(&self) -> &EncoderConfig {
         &self.config
     }
@@ -170,7 +175,7 @@ impl Encoder {
             (&self.config, self.frames, &self.window, &self.pending);
         let frames = crate::parallel::map(whole, threads, |i| {
             encode_frame(
-                config,
+                *config,
                 first + i as u64,
                 &pending[i * len..(i + 1) * len],
                 window,
@@ -201,6 +206,7 @@ impl Encoder {
     }
 
     /// The stream's STREAMINFO as it stands (complete after [`finish`](Self::finish)).
+    #[must_use]
     pub fn stream_info(&self) -> StreamInfo {
         let block = if self.frames <= 1 {
             self.last_block.max(16)
@@ -225,7 +231,8 @@ impl Encoder {
     }
 
     /// The metadata blocks a container carries (`dfLa` body, Matroska
-    /// CodecPrivate after `fLaC`): STREAMINFO alone, flagged last.
+    /// `CodecPrivate` after `fLaC`): STREAMINFO alone, flagged last.
+    #[must_use]
     pub fn metadata_blocks(&self) -> Vec<u8> {
         let mut b = block_header(true, BLOCK_STREAMINFO, StreamInfo::LEN).to_vec();
         b.extend_from_slice(&self.stream_info().to_bytes());
@@ -239,7 +246,7 @@ impl Encoder {
         self.md5_scratch.clear();
         md5_bytes(interleaved, bps, &mut self.md5_scratch);
         self.md5.consume(&self.md5_scratch);
-        let frame = encode_frame(&self.config, self.frames, interleaved, &self.window);
+        let frame = encode_frame(self.config, self.frames, interleaved, &self.window);
         self.count_frame(n, frame.len());
         frame
     }
@@ -255,12 +262,7 @@ impl Encoder {
 
 /// Code one block as frame number `frame`. `window` is the analysis window
 /// of a whole block (`BLOCK_SIZE`), used when the block is one.
-fn encode_frame(
-    config: &EncoderConfig,
-    frame: u64,
-    interleaved: &[i32],
-    window: &[f64],
-) -> Vec<u8> {
+fn encode_frame(config: EncoderConfig, frame: u64, interleaved: &[i32], window: &[f64]) -> Vec<u8> {
     let ch = usize::from(config.channels);
     let n = interleaved.len() / ch;
     let bps = u32::from(config.bits_per_sample);
@@ -695,7 +697,7 @@ fn lpc_residual_narrow(x: &[i32], coefs: &[i32], shift: u32, out: &mut [i64]) {
             }
         };
     }
-    orders!(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32)
+    orders!(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32);
 }
 }
 
@@ -828,11 +830,7 @@ fn best_k(sum: u64, count: usize) -> u32 {
         return 0;
     }
     let mean = sum / count as u64;
-    let guess = if mean == 0 {
-        0
-    } else {
-        63 - mean.leading_zeros()
-    };
+    let guess = if mean == 0 { 0 } else { mean.ilog2() };
     let cost = |k: u32| count as u64 * u64::from(k + 1) + (sum >> k);
     let mut k = guess.min(30);
     while k > 0 && cost(k - 1) <= cost(k) {

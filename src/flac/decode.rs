@@ -44,6 +44,12 @@ pub struct FrameHeader {
 
 /// Parse the frame header at the start of `data`, checking its CRC-8. The
 /// sample rate and bit depth a header defers to STREAMINFO come from `info`.
+///
+/// # Errors
+///
+/// [`Error::Invalid`] when `data` does not start with a frame header, ends
+/// inside it, holds a reserved code or fails the CRC-8, or when the header
+/// defers to a STREAMINFO and `info` is `None`.
 pub fn parse_frame_header(data: &[u8], info: Option<&StreamInfo>) -> Result<FrameHeader, Error> {
     let mut br = BitReader::new(data, "flac");
     if br.read(14)? != 0x3FFE {
@@ -148,6 +154,12 @@ pub struct DecodedFrame {
 }
 
 /// Decode the frame at the start of `data`.
+///
+/// # Errors
+///
+/// [`Error::Invalid`] when the header is refused (see [`parse_frame_header`]),
+/// the data ends inside the frame or breaks the format, or the CRC-16 does not
+/// match.
 pub fn decode_frame(data: &[u8], info: Option<&StreamInfo>) -> Result<DecodedFrame, Error> {
     let header = parse_frame_header(data, info)?;
     let mut br = BitReader::new(data, "flac");
@@ -157,7 +169,7 @@ pub fn decode_frame(data: &[u8], info: Option<&StreamInfo>) -> Result<DecodedFra
     let mut chans: Vec<Vec<i64>> = Vec::with_capacity(usize::from(header.channels));
     for c in 0..header.channels {
         // The side channel carries one more bit (§9.2).
-        let side = matches!((header.assignment, c), (8, 1) | (9, 0) | (10, 1));
+        let side = matches!((header.assignment, c), (8 | 10, 1) | (9, 0));
         chans.push(decode_subframe(&mut br, n, bps + u32::from(side))?);
     }
     br.align();
@@ -377,7 +389,7 @@ fn restore_lpc(s: &mut [i64], coefs: &[i64], shift: u32) {
             }
         };
     }
-    orders!(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32)
+    orders!(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32);
 }
 
 /// [`restore_lpc`] for one order, known at compile time: the loops unroll
@@ -433,10 +445,14 @@ pub struct Decoder {
 
 impl Decoder {
     /// `extra_data` is the codec configuration: an MP4 `dfLa` body or a
-    /// Matroska CodecPrivate (`fLaC` + metadata blocks), in any form
+    /// Matroska `CodecPrivate` (`fLaC` + metadata blocks), in any form
     /// [`stream_info_from_extra`] takes. Without it, every frame header has
     /// to be self-describing, and `sample_rate` and `channels` (the
     /// container's) stand until the first frame says otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`stream_info_from_extra`], when `extra_data` is not empty.
     pub fn new(extra_data: Option<&[u8]>, sample_rate: u32, channels: u8) -> Result<Self, Error> {
         let info = match extra_data {
             Some(e) if !e.is_empty() => Some(stream_info_from_extra(e)?),
@@ -457,34 +473,45 @@ impl Decoder {
     }
 
     /// The stream's STREAMINFO, when the configuration carried one.
+    #[must_use]
     pub fn stream_info(&self) -> Option<&StreamInfo> {
         self.info.as_ref()
     }
 
     /// The sample rate: STREAMINFO's or the container's until a frame has
     /// been decoded, then the last frame's.
+    #[must_use]
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
     }
 
     /// The channel count, on the same terms as [`sample_rate`](Self::sample_rate).
+    #[must_use]
     pub fn channels(&self) -> u8 {
         self.channels
     }
 
     /// The bit depth, on the same terms as [`sample_rate`](Self::sample_rate)
     /// (16 when neither a STREAMINFO nor a frame has named one).
+    #[must_use]
     pub fn bits_per_sample(&self) -> u32 {
         self.bits
     }
 
     /// Samples per channel decoded so far.
+    #[must_use]
     pub fn samples_decoded(&self) -> u64 {
         self.samples_decoded
     }
 
     /// Decode every frame in `packet` to interleaved integer samples, with
     /// the channel count and bit depth they are at.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] when `packet` does not start with a frame, when a
+    /// frame does not decode (see [`decode_frame`]), or when its frames differ
+    /// in channel count or bit depth.
     pub fn decode_int(&mut self, packet: &[u8]) -> Result<(Vec<i32>, u8, u32), Error> {
         let mut at = 0usize;
         let mut out = Vec::new();
@@ -516,6 +543,7 @@ impl Decoder {
     /// Whether the audio decoded so far hashes to STREAMINFO's MD5: `None`
     /// when there is none to compare, or the stream has not been decoded to
     /// its stated end.
+    #[must_use]
     pub fn md5_matches(&self) -> Option<bool> {
         let info = self.info.as_ref()?;
         let ctx = self.md5.as_ref()?;
